@@ -1,0 +1,282 @@
+
+import { randomInt } from "node:crypto";
+
+export type Suit = "S" | "H" | "D" | "C";
+
+export type Card = {
+  rank: number; // 2 through 14 (Ace = 14)
+  suit: Suit;
+};
+
+export type HandRank = {
+  category: number;
+  kickers: number[];
+  name: string;
+};
+
+const SUITS: Suit[] = ["S", "H", "D", "C"];
+
+const HAND_NAMES = [
+  "High Card",
+  "One Pair",
+  "Two Pair",
+  "Three of a Kind",
+  "Straight",
+  "Flush",
+  "Full House",
+  "Four of a Kind",
+  "Straight Flush",
+  "Royal Flush",
+];
+
+export function createDeck(): Card[] {
+  return SUITS.flatMap(suit =>
+    Array.from({ length: 13 }, (_, i) => ({
+      rank: i + 2,
+      suit,
+    }))
+  );
+}
+
+export function shuffleDeck(deck: Card[]): Card[] {
+  const result = [...deck];
+
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+
+  return result;
+}
+
+export function dealCards(
+  deck: Card[],
+  count: number
+): { cards: Card[]; remaining: Card[] } {
+  if (count > deck.length || count < 0) {
+    throw new Error("Invalid deal amount");
+  }
+
+  return {
+    cards: deck.slice(0, count),
+    remaining: deck.slice(count),
+  };
+}
+
+function combinations<T>(items: T[], size: number): T[][] {
+  if (size === 0) return [[]];
+  if (items.length < size) return [];
+
+  const result: T[][] = [];
+
+  for (let i = 0; i <= items.length - size; i++) {
+    for (const tail of combinations(items.slice(i + 1), size - 1)) {
+      result.push([items[i], ...tail]);
+    }
+  }
+
+  return result;
+}
+
+function straightHigh(ranks: number[]): number {
+  const unique = [...new Set(ranks)].sort((a, b) => b - a);
+
+  // Ace can also act as a low card.
+  if (unique.includes(14)) unique.push(1);
+
+  for (let i = 0; i <= unique.length - 5; i++) {
+    const group = unique.slice(i, i + 5);
+
+    if (group[0] - group[4] === 4) {
+      return group[0];
+    }
+  }
+
+  return 0;
+}
+
+function evaluateFive(cards: Card[]): HandRank {
+  const ranks = cards.map(c => c.rank).sort((a, b) => b - a);
+
+  const counts = new Map<number, number>();
+
+  for (const rank of ranks) {
+    counts.set(rank, (counts.get(rank) ?? 0) + 1);
+  }
+
+  const groups = [...counts.entries()].sort(
+    (a, b) => b[1] - a[1] || b[0] - a[0]
+  );
+
+  const flush = cards.every(c => c.suit === cards[0].suit);
+  const straight = straightHigh(ranks);
+
+  const values = groups.map(([rank]) => rank);
+
+  if (flush && straight === 14) {
+    return { category: 9, kickers: [14], name: HAND_NAMES[9] };
+  }
+
+  if (flush && straight) {
+    return { category: 8, kickers: [straight], name: HAND_NAMES[8] };
+  }
+
+  if (groups[0][1] === 4) {
+    return {
+      category: 7,
+      kickers: [groups[0][0], ...values.slice(1)],
+      name: HAND_NAMES[7],
+    };
+  }
+
+  if (groups[0][1] === 3 && groups[1][1] === 2) {
+    return {
+      category: 6,
+      kickers: values,
+      name: HAND_NAMES[6],
+    };
+  }
+
+  if (flush) {
+    return { category: 5, kickers: ranks, name: HAND_NAMES[5] };
+  }
+
+  if (straight) {
+    return {
+      category: 4,
+      kickers: [straight],
+      name: HAND_NAMES[4],
+    };
+  }
+
+  if (groups[0][1] === 3) {
+    return {
+      category: 3,
+      kickers: [groups[0][0], ...values.slice(1)],
+      name: HAND_NAMES[3],
+    };
+  }
+
+  if (groups[0][1] === 2 && groups[1][1] === 2) {
+    return {
+      category: 2,
+      kickers: [
+        Math.max(groups[0][0], groups[1][0]),
+        Math.min(groups[0][0], groups[1][0]),
+        ...values.slice(2),
+      ],
+      name: HAND_NAMES[2],
+    };
+  }
+
+  if (groups[0][1] === 2) {
+    return {
+      category: 1,
+      kickers: [groups[0][0], ...values.slice(1)],
+      name: HAND_NAMES[1],
+    };
+  }
+
+  return {
+    category: 0,
+    kickers: ranks,
+    name: HAND_NAMES[0],
+  };
+}
+
+export function evaluateBestHand(cards: Card[]): HandRank {
+  if (cards.length < 5 || cards.length > 7) {
+    throw new Error("Provide between 5 and 7 cards");
+  }
+
+  const hands = combinations(cards, 5).map(evaluateFive);
+
+  return hands.reduce((best, current) =>
+    compareHands(current, best) > 0 ? current : best
+  );
+}
+
+export function compareHands(a: HandRank, b: HandRank): number {
+  if (a.category !== b.category) {
+    return a.category - b.category;
+  }
+
+  for (let i = 0; i < Math.max(a.kickers.length, b.kickers.length); i++) {
+    const difference = (a.kickers[i] ?? 0) - (b.kickers[i] ?? 0);
+
+    if (difference !== 0) return difference;
+  }
+
+  return 0;
+}
+
+export function determineWinners(
+  players: { id: string; cards: Card[] }[],
+  communityCards: Card[]
+) {
+  const results = players.map(player => ({
+    id: player.id,
+    hand: evaluateBestHand([
+      ...player.cards,
+      ...communityCards,
+    ]),
+  }));
+
+  results.sort((a, b) => compareHands(b.hand, a.hand));
+
+  const best = results[0].hand;
+
+  return results.filter(
+    result => compareHands(result.hand, best) === 0
+  );
+}
+
+export function startHand(playerCount: number) {
+  if (playerCount < 2 || playerCount > 9) {
+    throw new Error("Texas Hold'em requires 2-9 players");
+  }
+
+  let deck = shuffleDeck(createDeck());
+
+  const holeCards: Card[][] = Array.from(
+    { length: playerCount },
+    () => []
+  );
+
+  // Deal one card at a time to each player.
+  for (let round = 0; round < 2; round++) {
+    for (let player = 0; player < playerCount; player++) {
+      holeCards[player].push(deck.pop()!);
+    }
+  }
+
+  return {
+    holeCards,
+    remainingDeck: deck,
+    communityCards: [] as Card[],
+  };
+}
+
+export function dealFlop(deck: Card[]) {
+  if (deck.length < 4) throw new Error("Deck exhausted");
+
+  const remaining = [...deck];
+  remaining.pop(); // Burn card
+
+  return {
+    cards: remaining.splice(-3),
+    remainingDeck: remaining,
+  };
+}
+
+export function dealTurnOrRiver(deck: Card[]) {
+  if (deck.length < 2) throw new Error("Deck exhausted");
+
+  const remaining = [...deck];
+  remaining.pop(); // Burn card
+
+  return {
+    card: remaining.pop()!,
+    remainingDeck: remaining,
+  };
+}
